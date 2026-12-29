@@ -28,6 +28,22 @@ import { CaveInterceptor } from "./interceptors";
 import { Metadata } from "./model";
 
 const baseUrl = "https://batcave.biz";
+const CHAPTER_DATA_URL = `${baseUrl}/engine/ajax/controller.php?mod=api&action=reader/getChapterData`;
+
+/** Payload embedded in `window.__DATA__` on reader pages. */
+interface ReaderPayload {
+  images?: string[];
+  pages?: number;
+  /** Proof-of-work reader key; when present, images must be hydrated. */
+  rk?: string;
+  /** Proof-of-work mode: "e" or "r". */
+  rp?: string;
+  /** Proof-of-work difficulty in bits (default 11). */
+  rv?: number;
+  news_id?: number;
+  chapter_id?: number;
+  xhash?: string;
+}
 
 const GENRE_LIST = [
   { id: "g=1", value: "Action" },
@@ -472,34 +488,45 @@ export class BatcaveExtension implements BatcaveImplementation {
 
     const readerPageUrl = `${baseUrl}/reader/${newsId}/${chapter.chapterId}${xhash}`;
 
-    // Use WebView to load the reader page with full JS execution so that
-    // the DLE reader renders the actual image URLs (which may differ from
-    // the placeholder paths stored in window.__DATA__).
-    let pages: string[] = [];
-    try {
-      pages = await this.extractReaderImages(readerPageUrl);
-    } catch {
-      // ignore
+    // Fetch the reader page to get window.__DATA__ which contains
+    // rk (reader key), rp, rv for the proof-of-work challenge,
+    // plus initial images and page count.
+    const $ = await this.fetchCheerio({ url: readerPageUrl, method: "GET" });
+    const payload = parseData<ReaderPayload>($);
+
+    if (!payload) {
+      throw new Error(`No reader data found for chapter "${chapter.chapterId}".`);
     }
 
-    // Fallback: parse window.__DATA__ from the fetched HTML
+    let pages: string[] = [];
+    const rk = payload.rk ?? "";
+    const pageCount = typeof payload.pages === "number" && payload.pages > 0 ? payload.pages : undefined;
+
+    // If the reader has a proof-of-work key (rk) and more than 1 page,
+    // we must solve the challenge and POST to the hydration API to get
+    // the real image URLs. Without this, we only get placeholder/encrypted
+    // thumbnails that render as grey bars.
+    if (rk && (payload.pages ?? 0) > 1) {
+      try {
+        pages = await this.fetchHydratedChapterImages(
+          newsId,
+          chapter.chapterId,
+          payload,
+          readerPageUrl,
+        );
+      } catch (err) {
+        if (err instanceof CloudflareError) throw err;
+        // Fall through to use payload.images as a last resort
+      }
+    }
+
+    // Fallback: use the images directly from window.__DATA__
+    // (works when no proof-of-work is required)
     if (pages.length === 0) {
-      const $ = await this.fetchCheerio({ url: readerPageUrl, method: "GET" });
-      const payload = parseData<{ images?: string[]; pages?: number }>($);
-
-      const rawImages = payload?.images ?? [];
-      const scopedImages =
-        typeof payload?.pages === "number" && payload.pages > 0
-          ? rawImages.slice(0, payload.pages)
-          : rawImages;
-
+      const rawImages = payload.images ?? [];
+      const scopedImages = pageCount ? rawImages.slice(0, pageCount) : rawImages;
       pages = scopedImages.map(absoluteUrl).filter((u) => u.length > 0);
     }
-
-    // Rewrite chapter image URLs to use the img.batcave.biz CDN.
-    // The window.__DATA__ paths resolve to batcave.biz which serves
-    // proxy/placeholder data; the actual images live on img.batcave.biz.
-    pages = pages.map(toCdnUrl);
 
     return {
       id: chapter.chapterId,
@@ -509,76 +536,108 @@ export class BatcaveExtension implements BatcaveImplementation {
   }
 
   /**
-   * Load the reader page in a WebView with full JS execution and extract
-   * the actual image URLs from the rendered DOM (data-src attributes on
-   * img elements inside .reader-view .reader__item-wrap containers).
-   * Falls back to window.__DATA__.images if no DOM images found.
+   * Solve the proof-of-work challenge and POST to the batcave.biz hydration
+   * API to retrieve the real (unencrypted) chapter image URLs.
+   *
+   * The reader page embeds rk (reader key), rp ("e" or "r"), and rv
+   * (difficulty in bits, default 11) in window.__DATA__. The client must
+   * find a nonce whose SHA-256 hash has rv leading zero bits.
+   *
+   * We run the proof-of-work and the POST inside a WebView because:
+   *   1. The WebView has crypto.subtle for SHA-256
+   *   2. The WebView carries the authenticated cookies
+   *   3. The server validates referer/origin headers
    */
-  private async extractReaderImages(readerUrl: string): Promise<string[]> {
-    // Load the actual reader page in the WebView so its JavaScript executes
-    // and renders the real image elements with data-src CDN URLs.
+  private async fetchHydratedChapterImages(
+    newsId: string,
+    chapterId: string,
+    payload: ReaderPayload,
+    readerPageUrl: string,
+  ): Promise<string[]> {
+    const rk = payload.rk ?? "";
+    const rp = payload.rp === "e" ? "e" : "r";
+    const rv = Math.max(8, Math.min(14, payload.rv ?? 11));
+
     const inject = `
-      // Wait for the reader DOM to populate
-      async function waitForImages(maxWait) {
-        const start = Date.now();
-        while (Date.now() - start < maxWait) {
-          const imgs = document.querySelectorAll('.reader-view .reader__item-wrap img, .reader__item img, #reader-all img, .chapter-reader img');
-          if (imgs.length > 0) return imgs;
-          await new Promise(r => setTimeout(r, 200));
+      // --- Proof-of-work solver using crypto.subtle ---
+      const HEX = "0123456789abcdef";
+      function randomHex(len) {
+        let out = "";
+        for (let i = 0; i < len; i++) out += HEX[Math.floor(Math.random() * 16)];
+        return out;
+      }
+
+      function asciiBytes(str) {
+        const bytes = new Uint8Array(str.length);
+        for (let i = 0; i < str.length; i++) bytes[i] = str.charCodeAt(i) & 0xff;
+        return bytes;
+      }
+
+      async function solveProof(rk, rp, bits) {
+        const rn = randomHex(16);
+        const prefix = rk + "|" + rn + "|" + rp + "|";
+        for (let nonce = 0; ; nonce++) {
+          const data = asciiBytes(prefix + nonce);
+          const hash = await crypto.subtle.digest("SHA-256", data);
+          const view = new DataView(hash);
+          const word = view.getUint32(0);
+          if (word >>> (32 - bits) === 0) {
+            return { rn: rn, rs: String(nonce) };
+          }
         }
-        return document.querySelectorAll('.reader-view .reader__item-wrap img, .reader__item img, #reader-all img, .chapter-reader img');
       }
 
-      const imgs = await waitForImages(5000);
-      const urls = [];
+      try {
+        const proof = await solveProof(
+          ${JSON.stringify(rk)},
+          ${JSON.stringify(rp)},
+          ${rv}
+        );
 
-      for (const img of imgs) {
-        // The actual CDN URL is typically in data-src, data-lazy-src, or data-original
-        const url = img.getAttribute('data-src')
-          || img.getAttribute('data-lazy-src')
-          || img.getAttribute('data-original')
-          || img.getAttribute('src')
-          || '';
-        if (url && !url.includes('data:') && !url.includes('about:')) {
-          urls.push(url);
+        const body = JSON.stringify({
+          news_id: ${/^\d+$/.test(newsId) ? newsId : JSON.stringify(newsId)},
+          chapter_id: ${/^\d+$/.test(chapterId) ? chapterId : JSON.stringify(chapterId)},
+          rk: ${JSON.stringify(rk)},
+          rn: proof.rn,
+          rs: proof.rs,
+          rp: ${JSON.stringify(rp)},
+          hydrate: 1,
+        });
+
+        const res = await fetch(
+          ${JSON.stringify(CHAPTER_DATA_URL)},
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "accept": "application/json, text/javascript, */*; q=0.01",
+              "x-requested-with": "XMLHttpRequest",
+              "referer": ${JSON.stringify(readerPageUrl)},
+            },
+            credentials: "include",
+            body: body,
+          }
+        );
+
+        const json = await res.json();
+        if (json.success === false) {
+          return JSON.stringify({ error: json.error || "rejected", images: [] });
         }
-      }
 
-      // If DOM approach found images, use those
-      if (urls.length > 0) {
-        // Filter out any URLs pointing back to batcave.biz (proxy/placeholders)
-        // and prefer the CDN URLs
-        const cdnUrls = urls.filter(u => !u.includes('batcave.biz') || u.includes('img.batcave.biz'));
-        if (cdnUrls.length > 0) {
-          return JSON.stringify({ source: 'dom-cdn', images: cdnUrls });
-        }
-        return JSON.stringify({ source: 'dom', images: urls });
-      }
+        const images = (json.data && json.data.images) || [];
+        const pages = (json.data && json.data.pages) || images.length;
+        const scoped = images.slice(0, pages);
 
-      // Fallback: extract from window.__DATA__
-      if (window.__DATA__ && window.__DATA__.images) {
-        const data = window.__DATA__;
-        const images = data.images || [];
-        const pageCount = data.pages || images.length;
-        const sliced = images.slice(0, pageCount);
-        const base = ${JSON.stringify(baseUrl)};
-        const result = sliced.map(function(img) {
-          if (!img) return '';
-          img = img.replace(/\\\\\\//g, '/').trim();
-          if (!img) return '';
-          if (/^https?:\\/\\//i.test(img)) return img;
-          if (img.startsWith('//')) return 'https:' + img;
-          return base + '/' + img.replace(/^\\/+/, '');
-        }).filter(function(u) { return u.length > 0; });
-        return JSON.stringify({ source: 'data', images: result });
+        return JSON.stringify({ images: scoped });
+      } catch (e) {
+        return JSON.stringify({ error: String(e), images: [] });
       }
-
-      return JSON.stringify({ source: 'none', images: [] });
     `;
 
     const { result, storage } = await Application.executeInWebView({
       source: {
-        url: readerUrl,
+        html: "<!doctype html><html><head></head><body></body></html>",
+        baseUrl: `${baseUrl}/`,
         loadCSS: false,
         loadImages: false,
       },
@@ -586,6 +645,7 @@ export class BatcaveExtension implements BatcaveImplementation {
       storage: { cookies: this.sanitizedCookies },
     });
 
+    // Persist any cookies returned by the WebView
     if (storage?.cookies?.length) {
       for (const cookie of storage.cookies) {
         if (cookie.expires && cookie.expires.getTime() <= Date.now()) continue;
@@ -595,12 +655,18 @@ export class BatcaveExtension implements BatcaveImplementation {
 
     const parsed =
       typeof result === "string"
-        ? JSON.parse(result)
-        : result;
+        ? (JSON.parse(result) as { images?: string[]; error?: string })
+        : (result as { images?: string[]; error?: string });
 
-    // If the page loaded but yielded no images, the login wall or bot check
-    // may have blocked us.  Let the caller fall back.
-    return parsed?.images ?? [];
+    if (parsed?.error) {
+      throw new Error(`Chapter hydration failed: ${parsed.error}`);
+    }
+
+    const images = (parsed?.images ?? [])
+      .map(absoluteUrl)
+      .filter((u) => u.length > 0);
+
+    return images;
   }
 
   async getCatalogueSectionItems(

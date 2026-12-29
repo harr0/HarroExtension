@@ -29,6 +29,59 @@ import { Metadata } from "./model";
 
 const baseUrl = "https://batcave.biz";
 
+const GENRE_LIST = [
+  { id: "Action", value: "Action" },
+  { id: "Adventure", value: "Adventure" },
+  { id: "Anthology", value: "Anthology" },
+  { id: "Anthropomorphic", value: "Anthropomorphic" },
+  { id: "Biography", value: "Biography" },
+  { id: "Children", value: "Children" },
+  { id: "Comedy", value: "Comedy" },
+  { id: "Crime", value: "Crime" },
+  { id: "Drama", value: "Drama" },
+  { id: "Family", value: "Family" },
+  { id: "Fantasy", value: "Fantasy" },
+  { id: "Fighting", value: "Fighting" },
+  { id: "Graphic%20Novels", value: "Graphic Novels" },
+  { id: "Historical", value: "Historical" },
+  { id: "Horror", value: "Horror" },
+  { id: "Leading%20Ladies", value: "Leading Ladies" },
+  { id: "LGBTQ", value: "LGBTQ" },
+  { id: "Literature", value: "Literature" },
+  { id: "Manga", value: "Manga" },
+  { id: "Martial%20Arts", value: "Martial Arts" },
+  { id: "Mature", value: "Mature" },
+  { id: "Military", value: "Military" },
+  { id: "Mini-Series", value: "Mini-Series" },
+  { id: "Movies%20%26amp%3B%20TV", value: "Movies & TV" },
+  { id: "Music", value: "Music" },
+  { id: "Mystery", value: "Mystery" },
+  { id: "Mythology", value: "Mythology" },
+  { id: "Personal", value: "Personal" },
+  { id: "Political", value: "Political" },
+  { id: "Post-Apocalyptic", value: "Post-Apocalyptic" },
+  { id: "Psychological", value: "Psychological" },
+  { id: "Pulp", value: "Pulp" },
+  { id: "Religious", value: "Religious" },
+  { id: "Robots", value: "Robots" },
+  { id: "Romance", value: "Romance" },
+  { id: "School%20Life", value: "School Life" },
+  { id: "Sci-Fi", value: "Sci-Fi" },
+  { id: "Slice%20of%20Life", value: "Slice of Life" },
+  { id: "Sport", value: "Sport" },
+  { id: "Spy", value: "Spy" },
+  { id: "Superhero", value: "Superhero" },
+  { id: "Supernatural", value: "Supernatural" },
+  { id: "Suspense", value: "Suspense" },
+  { id: "Thriller", value: "Thriller" },
+  { id: "Vampires", value: "Vampires" },
+  { id: "Video%20Games", value: "Video Games" },
+  { id: "War", value: "War" },
+  { id: "Western", value: "Western" },
+  { id: "Zombies", value: "Zombies" },
+];
+
+
 type BatcaveImplementation = Extension &
   SearchResultsProviding &
   MangaProviding &
@@ -86,6 +139,25 @@ export class BatcaveExtension implements BatcaveImplementation {
     }
   }
 
+  async getSearchFilters(): Promise<any[]> {
+    return [
+      {
+        id: "genres",
+        title: "Genres",
+        type: "multiselect",
+        options: GENRE_LIST.map((g) => ({
+          id: g.id,
+          value: g.value,
+        })),
+        allowExclusion: false,
+        value: {},
+        allowEmptySelection: true,
+        maximum: 1,
+      },
+    ];
+  }
+
+  
   async getSearchResults(
     query: SearchQuery<Metadata>,
     metadata: Metadata | undefined,
@@ -510,98 +582,22 @@ export class BatcaveExtension implements BatcaveImplementation {
     };
   }
 
-  async getGenreSectionItems(
+    async getGenreSectionItems(
     _section: DiscoverSection,
   ): Promise<PagedResults<DiscoverSectionItem>> {
-    const metadata = { page: 1, collectedIds: [] };
-    const items = [
-      { id: "https://batcave.biz/genres/Action", value: "Action" },
-      { id: "https://batcave.biz/genres/Adventure", value: "Adventure" },
-      { id: "https://batcave.biz/genres/Anthology", value: "Anthology" },
-      {
-        id: "https://batcave.biz/genres/Anthropomorphic",
-        value: "Anthropomorphic",
-      },
-      { id: "https://batcave.biz/genres/Biography", value: "Biography" },
-      { id: "https://batcave.biz/genres/Children", value: "Children" },
-      { id: "https://batcave.biz/genres/Comedy", value: "Comedy" },
-      { id: "https://batcave.biz/genres/Crime", value: "Crime" },
-      { id: "https://batcave.biz/genres/Drama", value: "Drama" },
-      { id: "https://batcave.biz/genres/Family", value: "Family" },
-      { id: "https://batcave.biz/genres/Fantasy", value: "Fantasy" },
-      { id: "https://batcave.biz/genres/Fighting", value: "Fighting" },
-      {
-        id: "https://batcave.biz/genres/Graphic%20Novels",
-        value: "Graphic Novels",
-      },
-      { id: "https://batcave.biz/genres/Historical", value: "Historical" },
-      { id: "https://batcave.biz/genres/Horror", value: "Horror" },
-      {
-        id: "https://batcave.biz/genres/Leading%20Ladies",
-        value: "Leading Ladies",
-      },
-      { id: "https://batcave.biz/genres/LGBTQ", value: "LGBTQ" },
-      { id: "https://batcave.biz/genres/Literature", value: "Literature" },
-      { id: "https://batcave.biz/genres/Manga", value: "Manga" },
-      {
-        id: "https://batcave.biz/genres/Martial%20Arts",
-        value: "Martial Arts",
-      },
-      { id: "https://batcave.biz/genres/Mature", value: "Mature" },
-      { id: "https://batcave.biz/genres/Military", value: "Military" },
-      { id: "https://batcave.biz/genres/Mini-Series", value: "Mini-Series" },
-      {
-        id: "https://batcave.biz/genres/Movies%20%26amp%3B%20TV",
-        value: "Movies & TV",
-      },
-      { id: "https://batcave.biz/genres/Music", value: "Music" },
-      { id: "https://batcave.biz/genres/Mystery", value: "Mystery" },
-      { id: "https://batcave.biz/genres/Mythology", value: "Mythology" },
-      { id: "https://batcave.biz/genres/Personal", value: "Personal" },
-      { id: "https://batcave.biz/genres/Political", value: "Political" },
-      {
-        id: "https://batcave.biz/genres/Post-Apocalyptic",
-        value: "Post-Apocalyptic",
-      },
-      {
-        id: "https://batcave.biz/genres/Psychological",
-        value: "Psychological",
-      },
-      { id: "https://batcave.biz/genres/Pulp", value: "Pulp" },
-      { id: "https://batcave.biz/genres/Religious", value: "Religious" },
-      { id: "https://batcave.biz/genres/Robots", value: "Robots" },
-      { id: "https://batcave.biz/genres/Romance", value: "Romance" },
-      { id: "https://batcave.biz/genres/School%20Life", value: "School Life" },
-      { id: "https://batcave.biz/genres/Sci-Fi", value: "Sci-Fi" },
-      {
-        id: "https://batcave.biz/genres/Slice%20of%20Life",
-        value: "Slice of Life",
-      },
-      { id: "https://batcave.biz/genres/Sport", value: "Sport" },
-      { id: "https://batcave.biz/genres/Spy", value: "Spy" },
-      { id: "https://batcave.biz/genres/Superhero", value: "Superhero" },
-      { id: "https://batcave.biz/genres/Supernatural", value: "Supernatural" },
-      { id: "https://batcave.biz/genres/Suspense", value: "Suspense" },
-      { id: "https://batcave.biz/genres/Thriller", value: "Thriller" },
-      { id: "https://batcave.biz/genres/Vampires", value: "Vampires" },
-      { id: "https://batcave.biz/genres/Video%20Games", value: "Video Games" },
-      { id: "https://batcave.biz/genres/War", value: "War" },
-      { id: "https://batcave.biz/genres/Western", value: "Western" },
-      { id: "https://batcave.biz/genres/Zombies", value: "Zombies" },
-    ];
-
     return {
-      items: items.map((item) => ({
+      items: GENRE_LIST.map((item) => ({
         type: "genresCarouselItem",
         searchQuery: {
           title: "",
           filters: [{ id: "genres", value: { [item.id]: "included" } }],
         },
         name: item.value,
-        metadata: metadata ? { page: metadata.page } : undefined,
+        metadata: undefined,
       })),
     };
   }
+
 
    async getGenreSearchQuery(
     genreId: string,

@@ -28,7 +28,6 @@ import { CaveInterceptor } from "./interceptors";
 import { Metadata } from "./model";
 
 const baseUrl = "https://batcave.biz";
-const imgBaseUrl = "https://img.batcave.biz";
 
 const GENRE_LIST = [
   { id: "g=1", value: "Action" },
@@ -102,6 +101,76 @@ export class BatcaveExtension implements BatcaveImplementation {
   async initialise(): Promise<void> {
     this.requestManager.registerInterceptor();
     this.cookieStorageInterceptor.registerInterceptor();
+    await this.syncWebViewUserAgent();
+  }
+
+  private webViewUserAgent = "";
+
+  private async syncWebViewUserAgent(): Promise<void> {
+    try {
+      const { result } = await Application.executeInWebView({
+        source: {
+          html: "<!doctype html><html><head></head><body></body></html>",
+          baseUrl: `${baseUrl}/`,
+          loadCSS: false,
+          loadImages: false,
+        },
+        inject: "return navigator.userAgent;",
+        storage: { cookies: [] },
+      });
+      if (typeof result === "string" && result.trim()) {
+        this.webViewUserAgent = result.trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private async runInWebView(inject: string): Promise<{ status: number; body: string }> {
+    const { result, storage } = await Application.executeInWebView({
+      source: {
+        html: "<!doctype html><html><head></head><body></body></html>",
+        baseUrl: `${baseUrl}/`,
+        loadCSS: false,
+        loadImages: false,
+      },
+      inject,
+      storage: { cookies: [...this.cookieStorageInterceptor.cookies] },
+    });
+
+    if (storage?.cookies?.length) {
+      for (const cookie of storage.cookies) {
+        if (cookie.expires && cookie.expires.getTime() <= Date.now()) continue;
+        this.cookieStorageInterceptor.setCookie(cookie);
+      }
+    }
+
+    const parsed =
+      typeof result === "string"
+        ? (JSON.parse(result) as { status: number; body: string })
+        : (result as { status: number; body: string });
+
+    return { status: parsed?.status ?? 0, body: parsed?.body ?? "" };
+  }
+
+  private async webViewFetch(
+    url: string,
+    method: string = "GET",
+  ): Promise<{ status: number; body: string }> {
+    const inject = `
+      const res = await fetch(${JSON.stringify(url)}, {
+        method: ${JSON.stringify(method)},
+        headers: {
+          "x-requested-with": "com.batcave.android",
+          "referer": ${JSON.stringify(baseUrl)},
+        },
+        credentials: "include",
+        redirect: "follow",
+      });
+      const text = await res.text();
+      return JSON.stringify({ status: res.status, body: text });
+    `;
+    return this.runInWebView(inject);
   }
 
   async getDiscoverSections(): Promise<DiscoverSection[]> {
@@ -375,7 +444,7 @@ export class BatcaveExtension implements BatcaveImplementation {
     return chapters;
   }
 
-    async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
+  async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
     const newsId = parseNewsId(chapter.sourceManga.mangaId);
     if (!newsId) {
       throw new Error(`Could not read a news id from mangaId "${chapter.sourceManga.mangaId}"`);
@@ -393,22 +462,137 @@ export class BatcaveExtension implements BatcaveImplementation {
     }
 
     const readerPageUrl = `${baseUrl}/reader/${newsId}/${chapter.chapterId}${xhash}`;
-    const $ = await this.fetchCheerio({ url: readerPageUrl, method: "GET" });
-    const payload = parseData<{ images?: string[]; pages?: number }>($);
 
-    const rawImages = payload?.images ?? [];
-    const scopedImages =
-      typeof payload?.pages === "number" && payload.pages > 0
-        ? rawImages.slice(0, payload.pages)
-        : rawImages;
+    // Use WebView to load the reader page with full JS execution so that
+    // the DLE reader renders the actual image URLs (which may differ from
+    // the placeholder paths stored in window.__DATA__).
+    let pages: string[] = [];
+    try {
+      pages = await this.extractReaderImages(readerPageUrl);
+    } catch {
+      // ignore
+    }
 
-    const pages = scopedImages.map(absoluteUrl).filter((u) => u.length > 0);
+    // Fallback: parse window.__DATA__ from the fetched HTML
+    if (pages.length === 0) {
+      const $ = await this.fetchCheerio({ url: readerPageUrl, method: "GET" });
+      const payload = parseData<{ images?: string[]; pages?: number }>($);
+
+      const rawImages = payload?.images ?? [];
+      const scopedImages =
+        typeof payload?.pages === "number" && payload.pages > 0
+          ? rawImages.slice(0, payload.pages)
+          : rawImages;
+
+      pages = scopedImages.map(absoluteUrl).filter((u) => u.length > 0);
+    }
 
     return {
       id: chapter.chapterId,
       mangaId: chapter.sourceManga.mangaId,
       pages,
     };
+  }
+
+  /**
+   * Load the reader page in a WebView with full JS execution and extract
+   * the actual image URLs from the rendered DOM or from window.__DATA__.
+   */
+  private async extractReaderImages(readerUrl: string): Promise<string[]> {
+    const inject = `
+      const res = await fetch(${JSON.stringify(readerUrl)}, {
+        credentials: "include",
+        headers: {
+          "x-requested-with": "com.batcave.android",
+          "referer": ${JSON.stringify(baseUrl)},
+        },
+      });
+      const html = await res.text();
+
+      // Parse window.__DATA__ from the fetched HTML
+      const dataMatch = html.match(/window\\.__DATA__\\s*=\\s*(\\{[\\s\\S]*?\\});?\\s*(?:<\\/script>|$)/);
+      if (!dataMatch) return JSON.stringify({ status: res.status, images: [] });
+
+      let data;
+      try {
+        data = JSON.parse(dataMatch[1]);
+      } catch(e) {
+        // Try a more lenient extraction using brace matching
+        const startIdx = html.indexOf('window.__DATA__');
+        if (startIdx === -1) return JSON.stringify({ status: res.status, images: [] });
+        const eqIdx = html.indexOf('=', startIdx);
+        const braceIdx = html.indexOf('{', eqIdx);
+        if (braceIdx === -1) return JSON.stringify({ status: res.status, images: [] });
+        let depth = 0;
+        let inStr = false;
+        let esc = false;
+        let endIdx = -1;
+        for (let i = braceIdx; i < html.length; i++) {
+          const ch = html[i];
+          if (esc) { esc = false; continue; }
+          if (ch === '\\\\') { esc = inStr; continue; }
+          if (ch === '"') { inStr = !inStr; continue; }
+          if (inStr) continue;
+          if (ch === '{') depth++;
+          else if (ch === '}') { depth--; if (depth === 0) { endIdx = i; break; } }
+        }
+        if (endIdx === -1) return JSON.stringify({ status: res.status, images: [] });
+        try {
+          data = JSON.parse(html.slice(braceIdx, endIdx + 1));
+        } catch(e2) {
+          return JSON.stringify({ status: res.status, images: [] });
+        }
+      }
+
+      const images = data.images || [];
+      const pageCount = data.pages || images.length;
+      const sliced = images.slice(0, pageCount);
+
+      // Build absolute URLs
+      const result = sliced.map(function(img) {
+        if (!img) return '';
+        // Unescape forward slashes
+        img = img.replace(/\\\\\\//g, '/').trim();
+        if (!img) return '';
+        if (/^https?:\\/\\//i.test(img)) return img;
+        if (img.startsWith('//')) return 'https:' + img;
+        return ${JSON.stringify(baseUrl)} + '/' + img.replace(/^\\/+/, '');
+      }).filter(function(u) { return u.length > 0; });
+
+      return JSON.stringify({ status: res.status, images: result });
+    `;
+
+    const { result, storage } = await Application.executeInWebView({
+      source: {
+        html: "<!doctype html><html><head></head><body></body></html>",
+        baseUrl: `${baseUrl}/`,
+        loadCSS: false,
+        loadImages: false,
+      },
+      inject,
+      storage: { cookies: [...this.cookieStorageInterceptor.cookies] },
+    });
+
+    if (storage?.cookies?.length) {
+      for (const cookie of storage.cookies) {
+        if (cookie.expires && cookie.expires.getTime() <= Date.now()) continue;
+        this.cookieStorageInterceptor.setCookie(cookie);
+      }
+    }
+
+    const parsed =
+      typeof result === "string"
+        ? JSON.parse(result)
+        : result;
+
+    if (parsed?.status === 403 || parsed?.status === 503) {
+      throw new CloudflareError({
+        url: baseUrl,
+        method: "GET",
+      } as Request);
+    }
+
+    return parsed?.images ?? [];
   }
 
   async getCatalogueSectionItems(
@@ -602,14 +786,16 @@ export class BatcaveExtension implements BatcaveImplementation {
   }
 
   async fetchCheerio(request: Request): Promise<CheerioAPI> {
-    const [response, data] = await Application.scheduleRequest(request);
-    const html = Application.arrayBufferToUTF8String(data);
+    const { status, body } = await this.webViewFetch(
+      request.url,
+      request.method ?? "GET",
+    );
 
     if (
-      response.status === 503 ||
-      response.status === 403 ||
-      isBotCheckPage(html) ||
-      isLoginWall(html)
+      status === 503 ||
+      status === 403 ||
+      isBotCheckPage(body) ||
+      isLoginWall(body)
     ) {
       throw new CloudflareError({
         url: baseUrl,
@@ -621,7 +807,7 @@ export class BatcaveExtension implements BatcaveImplementation {
       } as Request);
     }
 
-    return cheerio.load(html);
+    return cheerio.load(body);
   }
 }
 
@@ -693,15 +879,7 @@ function absoluteUrl(raw: string | undefined): string {
   if (!url) return "";
   if (/^https?:\/\//i.test(url)) return url;
   if (url.startsWith("//")) return `https:${url}`;
-
-  // Image paths (e.g. /uploads/...) are served from the img CDN subdomain,
-  // not the main batcave.biz domain which would return login HTML instead.
-  const stripped = url.replace(/^\/+/, "");
-  const isImagePath =
-    stripped.startsWith("uploads/") ||
-    /\.(jpe?g|png|webp|gif|avif)(\?.*)?$/i.test(stripped);
-  const base = isImagePath ? imgBaseUrl : baseUrl;
-  return `${base}/${stripped}`;
+  return `${baseUrl}/${url.replace(/^\/+/, "")}`;
 }
 
 function isBotCheckPage(html: string): boolean {

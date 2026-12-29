@@ -90,17 +90,26 @@ export class BatcaveExtension implements BatcaveImplementation {
     query: SearchQuery<Metadata>,
     metadata: Metadata | undefined,
   ): Promise<PagedResults<SearchResultItem>> {
-    const page = metadata?.page ?? 1;
+        const page = metadata?.page ?? 1;
 
     // 1. Check if a genre filter was selected first
     const genreFilter = query.filters?.find((f) => f.id === "genres");
-    if (genreFilter && typeof genreFilter.value === "object") {
-      const includedGenreUrl = Object.entries(genreFilter.value).find(
-        ([, state]) => state === "included",
-      )?.[0];
+    if (genreFilter && genreFilter.value) {
+      let selectedGenre: string | undefined;
 
-      if (includedGenreUrl) {
-        return this.getGenreSearchQuery(includedGenreUrl, metadata);
+      if (typeof genreFilter.value === "string") {
+        selectedGenre = genreFilter.value;
+      } else if (typeof genreFilter.value === "object") {
+        selectedGenre = Object.entries(genreFilter.value).find(
+          ([, state]) => state === "included",
+        )?.[0];
+      }
+
+      if (selectedGenre) {
+        const genreUrl = selectedGenre.startsWith("http")
+          ? selectedGenre
+          : `${baseUrl}/genres/${encodeURIComponent(selectedGenre)}`;
+        return this.getGenreSearchQuery(genreUrl, metadata);
       }
     }
 

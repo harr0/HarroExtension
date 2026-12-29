@@ -496,6 +496,11 @@ export class BatcaveExtension implements BatcaveImplementation {
       pages = scopedImages.map(absoluteUrl).filter((u) => u.length > 0);
     }
 
+    // Rewrite chapter image URLs to use the img.batcave.biz CDN.
+    // The window.__DATA__ paths resolve to batcave.biz which serves
+    // proxy/placeholder data; the actual images live on img.batcave.biz.
+    pages = pages.map(toCdnUrl);
+
     return {
       id: chapter.chapterId,
       mangaId: chapter.sourceManga.mangaId,
@@ -883,6 +888,23 @@ function absoluteUrl(raw: string | undefined): string {
   if (/^https?:\/\//i.test(url)) return url;
   if (url.startsWith("//")) return `https:${url}`;
   return `${baseUrl}/${url.replace(/^\/+/, "")}`;
+}
+
+/**
+ * Rewrite a chapter image URL to use the img.batcave.biz CDN.
+ * Cover/thumbnail images stay on batcave.biz (they work fine there),
+ * but full chapter page images must come from the CDN.
+ */
+function toCdnUrl(url: string): string {
+  // Already on the CDN or a different host -- leave it alone
+  if (url.includes("img.batcave.biz")) return url;
+  if (!url.includes("batcave.biz")) return url;
+
+  // Replace the host with the image CDN
+  return url.replace(
+    /^(https?:\/\/)(www\.)?batcave\.biz\//i,
+    "$1img.batcave.biz/",
+  );
 }
 
 function isBotCheckPage(html: string): boolean {

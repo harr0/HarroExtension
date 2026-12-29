@@ -496,76 +496,75 @@ export class BatcaveExtension implements BatcaveImplementation {
 
   /**
    * Load the reader page in a WebView with full JS execution and extract
-   * the actual image URLs from the rendered DOM or from window.__DATA__.
+   * the actual image URLs from the rendered DOM (data-src attributes on
+   * img elements inside .reader-view .reader__item-wrap containers).
+   * Falls back to window.__DATA__.images if no DOM images found.
    */
   private async extractReaderImages(readerUrl: string): Promise<string[]> {
+    // Load the actual reader page in the WebView so its JavaScript executes
+    // and renders the real image elements with data-src CDN URLs.
     const inject = `
-      const res = await fetch(${JSON.stringify(readerUrl)}, {
-        credentials: "include",
-        headers: {
-          "x-requested-with": "com.batcave.android",
-          "referer": ${JSON.stringify(baseUrl)},
-        },
-      });
-      const html = await res.text();
-
-      // Parse window.__DATA__ from the fetched HTML
-      const dataMatch = html.match(/window\\.__DATA__\\s*=\\s*(\\{[\\s\\S]*?\\});?\\s*(?:<\\/script>|$)/);
-      if (!dataMatch) return JSON.stringify({ status: res.status, images: [] });
-
-      let data;
-      try {
-        data = JSON.parse(dataMatch[1]);
-      } catch(e) {
-        // Try a more lenient extraction using brace matching
-        const startIdx = html.indexOf('window.__DATA__');
-        if (startIdx === -1) return JSON.stringify({ status: res.status, images: [] });
-        const eqIdx = html.indexOf('=', startIdx);
-        const braceIdx = html.indexOf('{', eqIdx);
-        if (braceIdx === -1) return JSON.stringify({ status: res.status, images: [] });
-        let depth = 0;
-        let inStr = false;
-        let esc = false;
-        let endIdx = -1;
-        for (let i = braceIdx; i < html.length; i++) {
-          const ch = html[i];
-          if (esc) { esc = false; continue; }
-          if (ch === '\\\\') { esc = inStr; continue; }
-          if (ch === '"') { inStr = !inStr; continue; }
-          if (inStr) continue;
-          if (ch === '{') depth++;
-          else if (ch === '}') { depth--; if (depth === 0) { endIdx = i; break; } }
+      // Wait for the reader DOM to populate
+      async function waitForImages(maxWait) {
+        const start = Date.now();
+        while (Date.now() - start < maxWait) {
+          const imgs = document.querySelectorAll('.reader-view .reader__item-wrap img, .reader__item img, #reader-all img, .chapter-reader img');
+          if (imgs.length > 0) return imgs;
+          await new Promise(r => setTimeout(r, 200));
         }
-        if (endIdx === -1) return JSON.stringify({ status: res.status, images: [] });
-        try {
-          data = JSON.parse(html.slice(braceIdx, endIdx + 1));
-        } catch(e2) {
-          return JSON.stringify({ status: res.status, images: [] });
+        return document.querySelectorAll('.reader-view .reader__item-wrap img, .reader__item img, #reader-all img, .chapter-reader img');
+      }
+
+      const imgs = await waitForImages(5000);
+      const urls = [];
+
+      for (const img of imgs) {
+        // The actual CDN URL is typically in data-src, data-lazy-src, or data-original
+        const url = img.getAttribute('data-src')
+          || img.getAttribute('data-lazy-src')
+          || img.getAttribute('data-original')
+          || img.getAttribute('src')
+          || '';
+        if (url && !url.includes('data:') && !url.includes('about:')) {
+          urls.push(url);
         }
       }
 
-      const images = data.images || [];
-      const pageCount = data.pages || images.length;
-      const sliced = images.slice(0, pageCount);
+      // If DOM approach found images, use those
+      if (urls.length > 0) {
+        // Filter out any URLs pointing back to batcave.biz (proxy/placeholders)
+        // and prefer the CDN URLs
+        const cdnUrls = urls.filter(u => !u.includes('batcave.biz') || u.includes('img.batcave.biz'));
+        if (cdnUrls.length > 0) {
+          return JSON.stringify({ source: 'dom-cdn', images: cdnUrls });
+        }
+        return JSON.stringify({ source: 'dom', images: urls });
+      }
 
-      // Build absolute URLs
-      const result = sliced.map(function(img) {
-        if (!img) return '';
-        // Unescape forward slashes
-        img = img.replace(/\\\\\\//g, '/').trim();
-        if (!img) return '';
-        if (/^https?:\\/\\//i.test(img)) return img;
-        if (img.startsWith('//')) return 'https:' + img;
-        return ${JSON.stringify(baseUrl)} + '/' + img.replace(/^\\/+/, '');
-      }).filter(function(u) { return u.length > 0; });
+      // Fallback: extract from window.__DATA__
+      if (window.__DATA__ && window.__DATA__.images) {
+        const data = window.__DATA__;
+        const images = data.images || [];
+        const pageCount = data.pages || images.length;
+        const sliced = images.slice(0, pageCount);
+        const base = ${JSON.stringify(baseUrl)};
+        const result = sliced.map(function(img) {
+          if (!img) return '';
+          img = img.replace(/\\\\\\//g, '/').trim();
+          if (!img) return '';
+          if (/^https?:\\/\\//i.test(img)) return img;
+          if (img.startsWith('//')) return 'https:' + img;
+          return base + '/' + img.replace(/^\\/+/, '');
+        }).filter(function(u) { return u.length > 0; });
+        return JSON.stringify({ source: 'data', images: result });
+      }
 
-      return JSON.stringify({ status: res.status, images: result });
+      return JSON.stringify({ source: 'none', images: [] });
     `;
 
     const { result, storage } = await Application.executeInWebView({
       source: {
-        html: "<!doctype html><html><head></head><body></body></html>",
-        baseUrl: `${baseUrl}/`,
+        url: readerUrl,
         loadCSS: false,
         loadImages: false,
       },
@@ -585,13 +584,8 @@ export class BatcaveExtension implements BatcaveImplementation {
         ? JSON.parse(result)
         : result;
 
-    if (parsed?.status === 403 || parsed?.status === 503) {
-      throw new CloudflareError({
-        url: baseUrl,
-        method: "GET",
-      } as Request);
-    }
-
+    // If the page loaded but yielded no images, the login wall or bot check
+    // may have blocked us.  Let the caller fall back.
     return parsed?.images ?? [];
   }
 

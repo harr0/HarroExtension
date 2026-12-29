@@ -26,5 +26,5 @@ A repository for paperback that includes both manga and comic extensions
 3. Install and enjoy reading!
 
 ---
-
+ 
 _Note: This extension is not affiliated with the source websites._

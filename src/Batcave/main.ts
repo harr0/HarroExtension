@@ -250,32 +250,21 @@ export class BatcaveExtension implements BatcaveImplementation {
   parseReadedList($: CheerioAPI): SearchResultItem[] {
     const searchResults: SearchResultItem[] = [];
 
-    $("#dle-content .readed, #dle-content .poster.grid-item").each((_, element) => {
+    $("#dle-content .readed").each((_, element) => {
       const unit = $(element);
-      const isPoster = unit.hasClass("poster");
+      // Skip the left sidebar ("TOP RATED COMICS" and "JUST ADDED: FRESH COMICS")
+      if (unit.closest("aside, .sidebar, .side-block, .rcol").length > 0) return;
 
-      const title = isPoster
-        ? unit.find(".poster__title").text().trim()
-        : unit.find(".readed__title a").text().trim();
-
-      const imgEl = isPoster
-        ? unit.find(".poster__img img")
-        : unit.find(".readed__img img");
+      const infoLink = unit.find(".readed__title a");
+      const title = infoLink.text().trim();
+      const imgEl = unit.find(".readed__img img");
       const image = absoluteUrl(imgEl.attr("data-src") || imgEl.attr("src"));
-
-      const href = isPoster
-        ? unit.attr("href")
-        : unit.find(".readed__title a").attr("href");
-      const mangaId = parseMangaId(href);
-
-      const subtitle = isPoster
-        ? unit.find(".poster__label--rate").text().trim()
-        : unit
-            .find(".readed__info li:last-child")
-            .text()
-            .replace("Last issue:", "")
-            .trim()
-            .replace(/.*#(\d+).*/, "#$1");
+      const mangaId = parseMangaId(infoLink.attr("href"));
+      const latestChapterText = unit.find(".readed__info li:last-child").text().trim();
+      const latestChapter = latestChapterText
+        .replace("Last issue:", "")
+        .trim()
+        .replace(/.*#(\d+).*/, "#$1");
 
       if (!mangaId || !title) return;
 
@@ -283,7 +272,7 @@ export class BatcaveExtension implements BatcaveImplementation {
         mangaId: mangaId,
         imageUrl: image,
         title: title,
-        subtitle: subtitle || undefined,
+        subtitle: latestChapter || undefined,
         metadata: undefined,
       });
     });
@@ -464,7 +453,7 @@ export class BatcaveExtension implements BatcaveImplementation {
   ): Promise<PagedResults<DiscoverSectionItem>> {
     const page = metadata?.page ?? 1;
     const collectedIds = metadata?.collectedIds ?? [];
-    const url = page > 1 ? `${baseUrl}/comix/page/${page}/` : `${baseUrl}/comix/`;
+    const url = page > 1 ? `${baseUrl}/ComicList/page/${page}/` : `${baseUrl}/ComicList/`;
 
     const $ = await this.fetchCheerio({ url, method: "GET" });
     const parsed = this.parseReadedList($);

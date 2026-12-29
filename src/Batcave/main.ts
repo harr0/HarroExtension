@@ -15,7 +15,6 @@ import {
   MangaProviding,
   PagedResults,
   Request,
-  SearchFilterProviding,
   SearchQuery,
   SearchResultItem,
   SearchResultsProviding,
@@ -87,7 +86,6 @@ const GENRE_LIST = [
 
 type BatcaveImplementation = Extension &
   SearchResultsProviding &
-  SearchFilterProviding &
   MangaProviding &
   ChapterProviding &
   CloudflareBypassRequestProviding &
@@ -144,53 +142,23 @@ export class BatcaveExtension implements BatcaveImplementation {
     }
   }
 
-  async getSearchFilters(): Promise<any[]> {
-    return [
-      {
-        id: "genres",
-        title: "Genres",
-        type: "multiselect",
-        options: GENRE_LIST.map((g) => ({
-          id: g.id,
-          value: g.value,
-        })),
-        allowExclusion: false,
-        value: {},
-        allowEmptySelection: true,
-        maximum: 1,
-      },
-    ];
-  }
-
-  
   async getSearchResults(
     query: SearchQuery<Metadata>,
     metadata: Metadata | undefined,
+    _sortingOption?: unknown,
   ): Promise<PagedResults<SearchResultItem>> {
-        const page = metadata?.page ?? 1;
+    const page = metadata?.page ?? 1;
 
-    // 1. Check if a genre filter was selected first
-    const genreFilter = query.filters?.find((f) => f.id === "genres");
-    if (genreFilter && genreFilter.value) {
-      let selectedGenre: string | undefined;
-
-      if (typeof genreFilter.value === "string") {
-        selectedGenre = genreFilter.value;
-      } else if (typeof genreFilter.value === "object") {
-        selectedGenre = Object.entries(genreFilter.value).find(
-          ([, state]) => state === "included",
-        )?.[0];
-      }
-
-      if (selectedGenre) {
-        const genreUrl = selectedGenre.startsWith("http")
-          ? selectedGenre
-          : `${baseUrl}/ComicList/${selectedGenre}/`;
-        return this.getGenreSearchQuery(genreUrl, metadata);
-      }
+    // Check if genre was selected via metadata (from genre discover section)
+    const genreId = metadata?.genreId as string | undefined;
+    if (genreId) {
+      const genreUrl = genreId.startsWith("http")
+        ? genreId
+        : `${baseUrl}/ComicList/${genreId}/`;
+      return this.getGenreSearchQuery(genreUrl, metadata);
     }
 
-    // 2. Fall back to Catalogue if no title and no genre filter
+    // Fall back to Catalogue if no title
     if (!query.title) {
       const catalogueResults = await this.getCatalogueSectionItems(
         {
@@ -220,7 +188,7 @@ export class BatcaveExtension implements BatcaveImplementation {
       };
     }
 
-    // 3. Standard title search
+    // Standard title search
     let $ = await this.fetchCheerio({ url: this.buildSearchUrl(query.title, page), method: "GET" });
     let searchResults = this.parseReadedList($);
 
@@ -250,10 +218,11 @@ export class BatcaveExtension implements BatcaveImplementation {
 
   parseReadedList($: CheerioAPI): SearchResultItem[] {
     const searchResults: SearchResultItem[] = [];
+    const seen = new Set<string>();
 
+    // Layout A: .readed cards (search results, some catalogue pages)
     $("#dle-content .readed").each((_, element) => {
       const unit = $(element);
-      // Skip the left sidebar ("TOP RATED COMICS" and "JUST ADDED: FRESH COMICS")
       if (unit.closest("aside, .sidebar, .side-block, .rcol").length > 0) return;
 
       const infoLink = unit.find(".readed__title a");
@@ -267,16 +236,41 @@ export class BatcaveExtension implements BatcaveImplementation {
         .trim()
         .replace(/.*#(\d+).*/, "#$1");
 
-      if (!mangaId || !title) return;
+      if (!mangaId || !title || seen.has(mangaId)) return;
+      seen.add(mangaId);
 
       searchResults.push({
-        mangaId: mangaId,
+        mangaId,
         imageUrl: image,
-        title: title,
+        title,
         subtitle: latestChapter || undefined,
         metadata: undefined,
       });
     });
+
+    // Layout B: .poster.grid-item cards (genre pages, catalogue pages)
+    if (searchResults.length === 0) {
+      $("#dle-content .poster.grid-item").each((_, element) => {
+        const unit = $(element);
+        if (unit.closest("aside, .sidebar, .side-block, .rcol").length > 0) return;
+
+        const title = unit.find(".poster__title").text().trim();
+        const imgEl = unit.find(".poster__img img");
+        const image = absoluteUrl(imgEl.attr("data-src") || imgEl.attr("src"));
+        const mangaId = parseMangaId(unit.attr("href") || unit.find("a").first().attr("href"));
+
+        if (!mangaId || !title || seen.has(mangaId)) return;
+        seen.add(mangaId);
+
+        searchResults.push({
+          mangaId,
+          imageUrl: image,
+          title,
+          subtitle: undefined,
+          metadata: undefined,
+        });
+      });
+    }
 
     return searchResults;
   }
@@ -494,8 +488,8 @@ export class BatcaveExtension implements BatcaveImplementation {
 
   async getNewComicsSectionItems(
     _section: DiscoverSection,
+    metadata?: Metadata,
   ): Promise<PagedResults<DiscoverSectionItem>> {
-    const metadata: Metadata = { page: 1, collectedIds: [] };
     const page = metadata?.page ?? 1;
     const collectedIds = metadata?.collectedIds ?? [];
 
@@ -548,7 +542,7 @@ export class BatcaveExtension implements BatcaveImplementation {
         type: "genresCarouselItem",
         searchQuery: {
           title: "",
-          filters: [{ id: "genres", value: { [item.id]: "included" } }],
+          metadata: { genreId: item.id },
         },
         name: item.value,
         metadata: undefined,
@@ -596,7 +590,12 @@ export class BatcaveExtension implements BatcaveImplementation {
     const [response, data] = await Application.scheduleRequest(request);
     const html = Application.arrayBufferToUTF8String(data);
 
-    if (response.status === 503 || response.status === 403 || isBotCheckPage(html)) {
+    if (
+      response.status === 503 ||
+      response.status === 403 ||
+      isBotCheckPage(html) ||
+      isLoginWall(html)
+    ) {
       throw new CloudflareError({
         url: baseUrl,
         method: "GET",
@@ -686,6 +685,13 @@ function isBotCheckPage(html: string): boolean {
   return (
     /\.open\(\s*["']POST["']\s*,\s*["']\/_v["']/.test(html) ||
     (html.includes("pow_nonce") && html.includes("pow_hash"))
+  );
+}
+
+function isLoginWall(html: string): boolean {
+  return (
+    html.includes("Sign in to keep reading") ||
+    (html.includes("do=auth-social") && html.includes("do=regin"))
   );
 }
 

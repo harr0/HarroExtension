@@ -2,8 +2,12 @@ import { PaperbackInterceptor, Request, Response } from "@paperback/types";
 
 export class CaveInterceptor extends PaperbackInterceptor {
   override async interceptRequest(request: Request): Promise<Request> {
-    const isImage = /\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(request.url);
-    let referer = "https://batcave.biz/";
+    const isApiOrHtml =
+      request.url.includes("batcave.biz") &&
+      !request.url.includes("/uploads/") &&
+      !/\.(jpe?g|png|webp|gif|avif)(\?.*)?$/i.test(request.url);
+
+    let referer = "https://batcave.biz";
     if (request.url.includes("readcomicsonline.ru")) {
       referer = "https://readcomicsonline.ru";
     }
@@ -14,7 +18,7 @@ export class CaveInterceptor extends PaperbackInterceptor {
       "user-agent": await Application.getDefaultUserAgent(),
     };
 
-    if (isImage) {
+    if (!isApiOrHtml) {
       headers["accept"] = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8";
       delete headers["x-requested-with"];
       delete headers["accept-encoding"];

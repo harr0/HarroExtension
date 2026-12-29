@@ -70,14 +70,15 @@ export class BatcaveExtension implements BatcaveImplementation {
 
   async getDiscoverSectionItems(
     section: DiscoverSection,
+    metadata?: Metadata,
   ): Promise<PagedResults<DiscoverSectionItem>> {
     switch (section.id) {
       case "popular_section":
         return this.getPopularSectionItems(section);
       case "catalogue_section":
-        return this.getCatalogueSectionItems(section);
+        return this.getCatalogueSectionItems(section, metadata);
       case "new_comic_section":
-        return this.getNewComicsSectionItems(section);
+        return this.getNewComicsSectionItems(section, metadata);
       case "genres":
         return this.getGenreSectionItems(section);
       default:
@@ -91,10 +92,19 @@ export class BatcaveExtension implements BatcaveImplementation {
   ): Promise<PagedResults<SearchResultItem>> {
     const page = metadata?.page ?? 1;
 
-    // Example URL: https://batcave.biz/search/invincible
-    // With PAGE: https://batcave.biz/search/invincible/page/2/
-    // DOES NOT WORK WITH NO TITLE: https://batcave.biz/search/
+    // 1. Check if a genre filter was selected first
+    const genreFilter = query.filters?.find((f) => f.id === "genres");
+    if (genreFilter && typeof genreFilter.value === "object") {
+      const includedGenreUrl = Object.entries(genreFilter.value).find(
+        ([, state]) => state === "included",
+      )?.[0];
 
+      if (includedGenreUrl) {
+        return this.getGenreSearchQuery(includedGenreUrl, metadata);
+      }
+    }
+
+    // 2. Fall back to Catalogue if no title and no genre filter
     if (!query.title) {
       const catalogueResults = await this.getCatalogueSectionItems(
         {
@@ -124,6 +134,7 @@ export class BatcaveExtension implements BatcaveImplementation {
       };
     }
 
+    // 3. Standard title search
     let $ = await this.fetchCheerio({ url: this.buildSearchUrl(query.title, page), method: "GET" });
     let searchResults = this.parseReadedList($);
 
@@ -583,14 +594,16 @@ export class BatcaveExtension implements BatcaveImplementation {
     };
   }
 
-  async getGenreSearchQuery(
+   async getGenreSearchQuery(
     genreId: string,
     metadata: { page?: number; collectedIds?: string[] } | undefined,
   ): Promise<PagedResults<SearchResultItem>> {
     const page = metadata?.page ?? 1;
+    const cleanBase = genreId.replace(/\/+$/, "");
+    const pagedUrl = page > 1 ? `${cleanBase}/page/${page}/` : cleanBase;
 
     const request = {
-      url: genreId,
+      url: pagedUrl,
       method: "GET",
     };
 

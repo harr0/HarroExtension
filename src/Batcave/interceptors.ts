@@ -2,10 +2,16 @@ import { PaperbackInterceptor, Request, Response } from "@paperback/types";
 
 export class CaveInterceptor extends PaperbackInterceptor {
   override async interceptRequest(request: Request): Promise<Request> {
-    const isApiOrHtml =
-      request.url.includes("batcave.biz") &&
-      !request.url.includes("/uploads/") &&
-      !/\.(jpe?g|png|webp|gif|avif)(\?.*)?$/i.test(request.url);
+    const isBatcaveDomain =
+      request.url.includes("batcave.biz") ||
+      request.url.includes("img.batcave.biz");
+
+    const isImageRequest =
+      request.url.includes("img.batcave.biz") ||
+      request.url.includes("/uploads/") ||
+      /\.(jpe?g|png|webp|gif|avif)(\?.*)?$/i.test(request.url);
+
+    const isApiOrHtml = isBatcaveDomain && !isImageRequest;
 
     let referer = "https://batcave.biz";
     if (request.url.includes("readcomicsonline.ru")) {

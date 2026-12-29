@@ -28,6 +28,7 @@ import { CaveInterceptor } from "./interceptors";
 import { Metadata } from "./model";
 
 const baseUrl = "https://batcave.biz";
+const imgBaseUrl = "https://img.batcave.biz";
 
 const GENRE_LIST = [
   { id: "g=1", value: "Action" },
@@ -583,6 +584,20 @@ export class BatcaveExtension implements BatcaveImplementation {
         continue;
       }
       this.cookieStorageInterceptor.setCookie(cookie);
+
+      // Also set a copy scoped to all *.batcave.biz subdomains so that
+      // auth cookies reach img.batcave.biz when loading comic images.
+      const domain = cookie.domain ?? "";
+      if (
+        domain === "batcave.biz" ||
+        domain === "www.batcave.biz" ||
+        domain === ".batcave.biz"
+      ) {
+        this.cookieStorageInterceptor.setCookie({
+          ...cookie,
+          domain: ".batcave.biz",
+        });
+      }
     }
   }
 
@@ -678,7 +693,15 @@ function absoluteUrl(raw: string | undefined): string {
   if (!url) return "";
   if (/^https?:\/\//i.test(url)) return url;
   if (url.startsWith("//")) return `https:${url}`;
-  return `${baseUrl}/${url.replace(/^\/+/, "")}`;
+
+  // Image paths (e.g. /uploads/...) are served from the img CDN subdomain,
+  // not the main batcave.biz domain which would return login HTML instead.
+  const stripped = url.replace(/^\/+/, "");
+  const isImagePath =
+    stripped.startsWith("uploads/") ||
+    /\.(jpe?g|png|webp|gif|avif)(\?.*)?$/i.test(stripped);
+  const base = isImagePath ? imgBaseUrl : baseUrl;
+  return `${base}/${stripped}`;
 }
 
 function isBotCheckPage(html: string): boolean {

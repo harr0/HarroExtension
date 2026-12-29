@@ -98,6 +98,7 @@ export class BatcaveExtension implements BatcaveImplementation {
   cookieStorageInterceptor = new CookieStorageInterceptor({
     storage: "stateManager",
   });
+  private xhashByNewsId = new Map<string, string>();
 
   async initialise(): Promise<void> {
     this.requestManager.registerInterceptor();
@@ -338,7 +339,7 @@ export class BatcaveExtension implements BatcaveImplementation {
     };
   }
 
-  async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
+   async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
     // Expected mangaId format: 6975-invincible-2003
     const request = {
       url: mangaUrl(sourceManga.mangaId),
@@ -347,18 +348,6 @@ export class BatcaveExtension implements BatcaveImplementation {
     const $ = await this.fetchCheerio(request);
     const chapters: Chapter[] = [];
 
-    const chapterScript =
-      $(".page__chapters-list script")
-        .filter((_, el) => {
-          const content = $(el).html();
-          return content ? content.includes("__DATA__") : false;
-        })
-        .first()
-        .html() || "";
-
-    const jsonMatch = chapterScript.match(/window\.__DATA__\s*=\s*({[\s\S]*?});/);
-    const jsonData = jsonMatch ? jsonMatch[1] : null;
-
     interface ChapterData {
       id: number;
       title?: string;
@@ -366,85 +355,65 @@ export class BatcaveExtension implements BatcaveImplementation {
       date?: string;
     }
 
-    interface ParsedData {
-      chapters?: ChapterData[];
+    const parsedData = parseData<{ chapters?: ChapterData[]; xhash?: string }>($);
+    const newsId = parseNewsId(sourceManga.mangaId);
+    if (newsId && parsedData?.xhash) {
+      this.xhashByNewsId.set(newsId, parsedData.xhash);
     }
 
-    try {
-      if (!jsonData) throw new Error("No JSON data found");
-
-      const parsedData: ParsedData = JSON.parse(jsonData) as ParsedData;
-
-      if (parsedData.chapters) {
-        parsedData.chapters.forEach((chapter: ChapterData) => {
-          if (chapter.id && typeof chapter.id === "number") {
-            chapters.push({
-              chapterId: chapter.id.toString(),
-              title: chapter.title?.trim() || `Chapter ${chapter.posi}`,
-              sourceManga,
-              chapNum: chapter.posi,
-              publishDate: parsePublishDate(chapter.date),
-              volume: 0,
-              langCode: "🇬🇧",
-            });
-          } else {
-            console.error(`Invalid Chapter`);
-          }
-        });
-      }
-    } catch (err) {
-      console.error("Error parsing JSON data:", err);
+    if (parsedData?.chapters) {
+      parsedData.chapters.forEach((chapter: ChapterData) => {
+        if (chapter.id && typeof chapter.id === "number") {
+          chapters.push({
+            chapterId: chapter.id.toString(),
+            title: chapter.title?.trim() || `Chapter ${chapter.posi}`,
+            sourceManga,
+            chapNum: chapter.posi,
+            publishDate: parsePublishDate(chapter.date),
+            volume: 0,
+            langCode: "🇬🇧",
+          });
+        }
+      });
     }
 
     return chapters;
   }
 
-  async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
-    // The reader page ships images:[] and loads them via this AJAX call.
-    // news_id = numeric mangaId prefix, chapter_id = chapterId; both required.
+    async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
     const newsId = parseNewsId(chapter.sourceManga.mangaId);
     if (!newsId) {
       throw new Error(`Could not read a news id from mangaId "${chapter.sourceManga.mangaId}"`);
     }
 
-    try {
-      const request = {
-        url: `${baseUrl}/engine/ajax/controller.php?mod=api&action=reader/getChapterData`,
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: `news_id=${newsId}&chapter_id=${chapter.chapterId}`,
-      };
-
-      const [response, data] = await Application.scheduleRequest(request);
-      if (response.status === 503 || response.status === 403) {
-        throw new CloudflareError({
-          url: baseUrl,
-          method: "GET",
-          headers: { referer: baseUrl, origin: baseUrl },
-        } as Request);
-      }
-
-      const parsed = JSON.parse(Application.arrayBufferToUTF8String(data)) as {
-        success?: boolean;
-        error?: string;
-        data?: { images?: string[] };
-      };
-
-      if (parsed.success === false) {
-        throw new Error(parsed.error ?? "Chapter data request was rejected");
-      }
-
-      const pages = (parsed.data?.images ?? []).map(absoluteUrl);
-
-      return {
-        id: chapter.chapterId,
-        mangaId: chapter.sourceManga.mangaId,
-        pages,
-      };
-    } catch (error) {
-      console.error("Error fetching chapter details:", error);
-      throw error;
+    let xhash = this.xhashByNewsId.get(newsId) ?? "";
+    if (!xhash) {
+      const $info = await this.fetchCheerio({
+        url: mangaUrl(chapter.sourceManga.mangaId),
+        method: "GET",
+      });
+      const infoPayload = parseData<{ xhash?: string }>($info);
+      xhash = infoPayload?.xhash ?? "";
+      if (xhash) this.xhashByNewsId.set(newsId, xhash);
     }
+
+    const readerPageUrl = `${baseUrl}/reader/${newsId}/${chapter.chapterId}${xhash}`;
+    const $ = await this.fetchCheerio({ url: readerPageUrl, method: "GET" });
+    const payload = parseData<{ images?: string[]; pages?: number }>($);
+
+    const rawImages = payload?.images ?? [];
+    const scopedImages =
+      typeof payload?.pages === "number" && payload.pages > 0
+        ? rawImages.slice(0, payload.pages)
+        : rawImages;
+
+    const pages = scopedImages.map(absoluteUrl).filter((u) => u.length > 0);
+
+    return {
+      id: chapter.chapterId,
+      mangaId: chapter.sourceManga.mangaId,
+      pages,
+    };
   }
 
   async getCatalogueSectionItems(
@@ -760,6 +729,50 @@ function createDiscoverSectionItem(options: {
     subtitle: options.subtitle,
     metadata: undefined,
   };
+}
+
+function parseData<T>($: CheerioAPI): T | undefined {
+  for (const element of $("script").toArray()) {
+    const body = $(element).html() ?? "";
+    const idx = body.indexOf("window.__DATA__");
+    if (idx === -1) continue;
+    const eqIdx = body.indexOf("=", idx);
+    if (eqIdx === -1) continue;
+    const start = body.indexOf("{", eqIdx);
+    if (start === -1) continue;
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < body.length; i++) {
+      const ch = body[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = inString;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(body.slice(start, i + 1)) as T;
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return undefined;
 }
 
 export const Batcave = new BatcaveExtension();

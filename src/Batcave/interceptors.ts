@@ -2,22 +2,32 @@ import { PaperbackInterceptor, Request, Response } from "@paperback/types";
 
 export class CaveInterceptor extends PaperbackInterceptor {
   override async interceptRequest(request: Request): Promise<Request> {
-    let referer = `https://batcave.biz`;
+    const isImage = /\.(jpe?g|png|webp|gif)(\?.*)?$/i.test(request.url);
+    let referer = "https://batcave.biz/";
     if (request.url.includes("readcomicsonline.ru")) {
-      referer = `https://readcomicsonline.ru`;
+      referer = "https://readcomicsonline.ru";
     }
 
-    request.headers = {
+    const headers: Record<string, string> = {
       ...request.headers,
-      origin: referer,
       referer: referer,
       "user-agent": await Application.getDefaultUserAgent(),
-      accept:
-        "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-      "accept-language": "en-US,en;q=0.5",
-      "accept-encoding": "gzip, deflate, br",
-      "x-requested-with": "com.batcave.android",
     };
+
+    if (isImage) {
+      headers["accept"] = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8";
+      delete headers["x-requested-with"];
+      delete headers["accept-encoding"];
+      delete headers["origin"];
+    } else {
+      headers["origin"] = "https://batcave.biz";
+      headers["accept"] =
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8";
+      headers["accept-language"] = "en-US,en;q=0.5";
+      headers["x-requested-with"] = "com.batcave.android";
+    }
+
+    request.headers = headers;
     return request;
   }
 

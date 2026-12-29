@@ -15,6 +15,7 @@ import {
   MangaProviding,
   PagedResults,
   Request,
+  SearchFilterProviding,
   SearchQuery,
   SearchResultItem,
   SearchResultsProviding,

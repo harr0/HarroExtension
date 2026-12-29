@@ -106,6 +106,15 @@ export class BatcaveExtension implements BatcaveImplementation {
 
   private webViewUserAgent = "";
 
+  /** Sanitize cookies for executeInWebView: ensure expires is always a Date */
+  private get sanitizedCookies() {
+    const farFuture = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+    return this.cookieStorageInterceptor.cookies.map((c) => ({
+      ...c,
+      expires: c.expires instanceof Date ? c.expires : farFuture,
+    }));
+  }
+
   private async syncWebViewUserAgent(): Promise<void> {
     try {
       const { result } = await Application.executeInWebView({
@@ -135,7 +144,7 @@ export class BatcaveExtension implements BatcaveImplementation {
         loadImages: false,
       },
       inject,
-      storage: { cookies: [...this.cookieStorageInterceptor.cookies] },
+      storage: { cookies: this.sanitizedCookies },
     });
 
     if (storage?.cookies?.length) {
@@ -569,7 +578,7 @@ export class BatcaveExtension implements BatcaveImplementation {
         loadImages: false,
       },
       inject,
-      storage: { cookies: [...this.cookieStorageInterceptor.cookies] },
+      storage: { cookies: this.sanitizedCookies },
     });
 
     if (storage?.cookies?.length) {

@@ -31,60 +31,63 @@ import { Metadata } from "./model";
 const baseUrl = "https://batcave.biz";
 
 const GENRE_LIST = [
-  { id: "Action", value: "Action" },
-  { id: "Adventure", value: "Adventure" },
-  { id: "Anthology", value: "Anthology" },
-  { id: "Anthropomorphic", value: "Anthropomorphic" },
-  { id: "Biography", value: "Biography" },
-  { id: "Children", value: "Children" },
-  { id: "Comedy", value: "Comedy" },
-  { id: "Crime", value: "Crime" },
-  { id: "Drama", value: "Drama" },
-  { id: "Family", value: "Family" },
-  { id: "Fantasy", value: "Fantasy" },
-  { id: "Fighting", value: "Fighting" },
-  { id: "Graphic%20Novels", value: "Graphic Novels" },
-  { id: "Historical", value: "Historical" },
-  { id: "Horror", value: "Horror" },
-  { id: "Leading%20Ladies", value: "Leading Ladies" },
-  { id: "LGBTQ", value: "LGBTQ" },
-  { id: "Literature", value: "Literature" },
-  { id: "Manga", value: "Manga" },
-  { id: "Martial%20Arts", value: "Martial Arts" },
-  { id: "Mature", value: "Mature" },
-  { id: "Military", value: "Military" },
-  { id: "Mini-Series", value: "Mini-Series" },
-  { id: "Movies%20%26amp%3B%20TV", value: "Movies & TV" },
-  { id: "Music", value: "Music" },
-  { id: "Mystery", value: "Mystery" },
-  { id: "Mythology", value: "Mythology" },
-  { id: "Personal", value: "Personal" },
-  { id: "Political", value: "Political" },
-  { id: "Post-Apocalyptic", value: "Post-Apocalyptic" },
-  { id: "Psychological", value: "Psychological" },
-  { id: "Pulp", value: "Pulp" },
-  { id: "Religious", value: "Religious" },
-  { id: "Robots", value: "Robots" },
-  { id: "Romance", value: "Romance" },
-  { id: "School%20Life", value: "School Life" },
-  { id: "Sci-Fi", value: "Sci-Fi" },
-  { id: "Slice%20of%20Life", value: "Slice of Life" },
-  { id: "Sport", value: "Sport" },
-  { id: "Spy", value: "Spy" },
-  { id: "Superhero", value: "Superhero" },
-  { id: "Supernatural", value: "Supernatural" },
-  { id: "Suspense", value: "Suspense" },
-  { id: "Thriller", value: "Thriller" },
-  { id: "Vampires", value: "Vampires" },
-  { id: "Video%20Games", value: "Video Games" },
-  { id: "War", value: "War" },
-  { id: "Western", value: "Western" },
-  { id: "Zombies", value: "Zombies" },
+  { id: "g=1", value: "Action" },
+  { id: "g=2", value: "Adventure" },
+  { id: "g=3", value: "Anthology" },
+  { id: "g=4", value: "Anthropomorphic" },
+  { id: "g=5", value: "Biography" },
+  { id: "g=6", value: "Children" },
+  { id: "g=7", value: "Comedy" },
+  { id: "g=8", value: "Crime" },
+  { id: "g=9", value: "Drama" },
+  { id: "g=10", value: "Family" },
+  { id: "g=11", value: "Fantasy" },
+  { id: "g=12", value: "Fighting" },
+  { id: "g=13", value: "Graphic Novels" },
+  { id: "g=14", value: "Historical" },
+  { id: "g=15", value: "Horror" },
+  { id: "g=16", value: "Leading Ladies" },
+  { id: "g=17", value: "LGBTQ" },
+  { id: "g=18", value: "Literature" },
+  { id: "g=19", value: "Manga" },
+  { id: "g=20", value: "Martial Arts" },
+  { id: "g=21", value: "Mature" },
+  { id: "g=22", value: "Military" },
+  { id: "g=23", value: "Mini-Series" },
+  { id: "g=24", value: "Movies & TV" },
+  { id: "g=25", value: "Music" },
+  { id: "g=26", value: "Mystery" },
+  { id: "g=27", value: "Mythology" },
+  { id: "g=28", value: "Personal" },
+  { id: "g=29", value: "Political" },
+  { id: "g=30", value: "Post-Apocalyptic" },
+  { id: "g=31", value: "Psychological" },
+  { id: "g=32", value: "Pulp" },
+  { id: "g=33", value: "Religious" },
+  { id: "g=34", value: "Robots" },
+  { id: "g=35", value: "Romance" },
+  { id: "g=36", value: "Satire" },
+  { id: "g=37", value: "School Life" },
+  { id: "g=38", value: "Sci-Fi" },
+  { id: "g=39", value: "Slice of Life" },
+  { id: "g=40", value: "Sport" },
+  { id: "g=41", value: "Spy" },
+  { id: "g=42", value: "Superhero" },
+  { id: "g=43", value: "Supernatural" },
+  { id: "g=44", value: "Suspense" },
+  { id: "g=45", value: "Teen" },
+  { id: "g=46", value: "Thriller" },
+  { id: "g=47", value: "Vampires" },
+  { id: "g=48", value: "Video Games" },
+  { id: "g=49", value: "War" },
+  { id: "g=50", value: "Western" },
+  { id: "g=51", value: "Zombies" },
 ];
 
 
 type BatcaveImplementation = Extension &
   SearchResultsProviding &
+  SearchFilterProviding &
   MangaProviding &
   ChapterProviding &
   CloudflareBypassRequestProviding &
@@ -181,7 +184,7 @@ export class BatcaveExtension implements BatcaveImplementation {
       if (selectedGenre) {
         const genreUrl = selectedGenre.startsWith("http")
           ? selectedGenre
-          : `${baseUrl}/genres/${encodeURIComponent(selectedGenre)}`;
+          : `${baseUrl}/ComicList/${selectedGenre}/`;
         return this.getGenreSearchQuery(genreUrl, metadata);
       }
     }
@@ -247,26 +250,40 @@ export class BatcaveExtension implements BatcaveImplementation {
   parseReadedList($: CheerioAPI): SearchResultItem[] {
     const searchResults: SearchResultItem[] = [];
 
-    $(".readed").each((_, element) => {
+    $("#dle-content .readed, #dle-content .poster.grid-item").each((_, element) => {
       const unit = $(element);
-      const infoLink = unit.find(".readed__title a");
-      const title = infoLink.text().trim();
-      const imgEl = unit.find(".readed__img img");
-      const image = absoluteUrl(imgEl.attr("data-src") || imgEl.attr("src"));
-      const mangaId = parseMangaId(infoLink.attr("href"));
-      const latestChapterText = unit.find(".readed__info li:last-child").text().trim();
-      const latestChapter = latestChapterText
-        .replace("Last issue:", "")
-        .trim()
-        .replace(/.*#(\d+).*/, "#$1");
+      const isPoster = unit.hasClass("poster");
 
-      if (!mangaId) return;
+      const title = isPoster
+        ? unit.find(".poster__title").text().trim()
+        : unit.find(".readed__title a").text().trim();
+
+      const imgEl = isPoster
+        ? unit.find(".poster__img img")
+        : unit.find(".readed__img img");
+      const image = absoluteUrl(imgEl.attr("data-src") || imgEl.attr("src"));
+
+      const href = isPoster
+        ? unit.attr("href")
+        : unit.find(".readed__title a").attr("href");
+      const mangaId = parseMangaId(href);
+
+      const subtitle = isPoster
+        ? unit.find(".poster__label--rate").text().trim()
+        : unit
+            .find(".readed__info li:last-child")
+            .text()
+            .replace("Last issue:", "")
+            .trim()
+            .replace(/.*#(\d+).*/, "#$1");
+
+      if (!mangaId || !title) return;
 
       searchResults.push({
         mangaId: mangaId,
         imageUrl: image,
         title: title,
-        subtitle: latestChapter,
+        subtitle: subtitle || undefined,
         metadata: undefined,
       });
     });
@@ -447,47 +464,29 @@ export class BatcaveExtension implements BatcaveImplementation {
   ): Promise<PagedResults<DiscoverSectionItem>> {
     const page = metadata?.page ?? 1;
     const collectedIds = metadata?.collectedIds ?? [];
+    const url = page > 1 ? `${baseUrl}/comix/page/${page}/` : `${baseUrl}/comix/`;
 
-    const urlBuilder = new URLBuilder(baseUrl).addPath("comix/");
-
-    if (page > 1) {
-      urlBuilder.addPath("page").addPath(page.toString());
-    }
-
-    const request = {
-      url: urlBuilder.build(),
-      method: "GET",
-    };
-
-    const $ = await this.fetchCheerio(request);
+    const $ = await this.fetchCheerio({ url, method: "GET" });
+    const parsed = this.parseReadedList($);
     const items: DiscoverSectionItem[] = [];
 
-    $("#dle-content .readed").each((_, element) => {
-      const unit = $(element);
-      const infoLink = unit.find(".readed__title a");
-      const title = infoLink.text().trim();
-      const imgEl = unit.find(".readed__img img");
-      const image = absoluteUrl(imgEl.attr("data-src") || imgEl.attr("src"));
-      const mangaId = parseMangaId(infoLink.attr("href"));
-      const latestChapterText = unit.find(".readed__info li:last-child").text().trim();
-      const latestChapter = latestChapterText.replace("Last issue:", "").trim();
-
-      if (title && mangaId && !collectedIds.includes(mangaId)) {
-        collectedIds.push(mangaId);
+    for (const item of parsed) {
+      if (!collectedIds.includes(item.mangaId)) {
+        collectedIds.push(item.mangaId);
         items.push(
           createDiscoverSectionItem({
-            id: mangaId,
-            image: image,
-            title: title,
-            subtitle: latestChapter,
+            id: item.mangaId,
+            image: item.imageUrl,
+            title: item.title,
+            subtitle: item.subtitle,
             type: "simpleCarouselItem",
           }),
         );
       }
-    });
+    }
 
     return {
-      items: items,
+      items,
       metadata: hasNextPage($) ? { page: page + 1, collectedIds } : undefined,
     };
   }
@@ -600,20 +599,17 @@ export class BatcaveExtension implements BatcaveImplementation {
   }
 
 
-   async getGenreSearchQuery(
+  async getGenreSearchQuery(
     genreId: string,
     metadata: { page?: number; collectedIds?: string[] } | undefined,
   ): Promise<PagedResults<SearchResultItem>> {
     const page = metadata?.page ?? 1;
-    const cleanBase = genreId.replace(/\/+$/, "");
-    const pagedUrl = page > 1 ? `${cleanBase}/page/${page}/` : cleanBase;
+    const baseGenreUrl = genreId.startsWith("http")
+      ? genreId.replace(/\/+$/, "")
+      : `${baseUrl}/ComicList/${genreId.replace(/^\/+|\/+$/g, "")}`;
+    const pagedUrl = page > 1 ? `${baseGenreUrl}/page/${page}/` : `${baseGenreUrl}/`;
 
-    const request = {
-      url: pagedUrl,
-      method: "GET",
-    };
-
-    const $ = await this.fetchCheerio(request);
+    const $ = await this.fetchCheerio({ url: pagedUrl, method: "GET" });
 
     return {
       items: this.parseReadedList($),
@@ -624,7 +620,7 @@ export class BatcaveExtension implements BatcaveImplementation {
   getMangaShareUrl(mangaId: string): string {
     return mangaUrl(mangaId);
   }
-
+  
   async saveCloudflareBypassCookies(cookies: Cookie[]): Promise<void> {
     for (const cookie of this.cookieStorageInterceptor.cookies) {
       this.cookieStorageInterceptor.deleteCookie(cookie);
